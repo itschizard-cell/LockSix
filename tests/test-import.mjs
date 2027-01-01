@@ -1,0 +1,23 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const root=decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/^\/(\w:)/, '$1').replace(/\/$/, '');
+const ts=createRequire(root+'/package.json')('typescript');
+const js=ts.transpileModule(fs.readFileSync(root+'/src/import.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext}}).outputText;
+const {parseChromeCsv}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const rows=parseChromeCsv('\uFEFFname,url,username,password,note\r\n"Example, Inc",https://example.com,a@example.com,"a,b""c","line 1\nline 2"\r\n');
+assert.equal(rows.length,1);assert.equal(rows[0].password,'a,b"c');assert.equal(rows[0].notes,'line 1\nline 2');
+assert.equal(parseChromeCsv('name,url,username,password\nX,https://x.test,, p ')[0].password,' p ');
+assert.throws(()=>parseChromeCsv('name,url,username,password\nX,url,u,"unfinished'));
+assert.throws(()=>parseChromeCsv('name,url,username,password\nX,url,u,p,extra'));
+assert.throws(()=>parseChromeCsv('name,url,username,password\nX,url,u,'));
+assert.throws(()=>parseChromeCsv('name,url,username,wrong\nX,url,u,p'));
+console.log('Passed 8 CSV preservation and malformed-input checks.');
+
+assert.throws(()=>parseChromeCsv('name,url,username,password\n'+('X,u,n,p\n'.repeat(10001))), /10,000/);
+assert.throws(()=>parseChromeCsv('name,url,username,password\nX,u,n,'+'a'.repeat(65537)), /field/);
+assert.throws(()=>parseChromeCsv('a,'.repeat(40)+'z'), /columns/);
+assert.throws(()=>parseChromeCsv('x'.repeat(10*1024*1024+1)), /size/);
+const limitRows=parseChromeCsv('name,url,username,password\n'+('X,u,n,p\n'.repeat(10000)));
+assert.equal(limitRows.length,10000);
+console.log('Passed CSV row, field, column and total-size boundaries.');

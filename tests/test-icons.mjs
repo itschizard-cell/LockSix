@@ -1,0 +1,16 @@
+import {JSDOM} from "jsdom";
+globalThis.document=new JSDOM("").window.document;
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+let source=fs.readFileSync(new URL('../src/icons.ts',import.meta.url),'utf8').replace('import { invoke } from "@tauri-apps/api/core";','const invoke = async () => [];').replace('import { html } from "./dom";','');
+const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {iconMarkup}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+assert.equal(iconMarkup({name:'Minecraft',website:''}).textContent,'M');
+assert.equal(iconMarkup({name:'Unknown',website:'',icon:{mode:'builtin',builtin:'steam'}}).textContent,'U');
+assert.equal(iconMarkup({name:'Name',website:'',icon:{mode:'fallback'}}).textContent,'N');
+assert.equal(iconMarkup({name:'<script>',website:'',icon:{mode:'custom',data:'https://tracker.invalid/pixel'}}).textContent,'<');
+const data='data:image/png;base64,iVBORw0KGgo=';
+for(const mode of ['custom','website'])assert.equal(iconMarkup({name:'Test',website:'',icon:{mode,data}}).getAttribute('src'),data);
+assert.equal(iconMarkup({name:'',website:''}).textContent,'?');
+console.log('Passed plain initials, legacy icon fallback, locally stored images and remote-source rejection checks.');

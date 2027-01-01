@@ -1,0 +1,164 @@
+# Manual TEST release workflow. It builds the Windows installer, signs it with a DISPOSABLE test key
+# for the test feed, checks the result and creates a DRAFT GitHub release. It never publishes a
+# release and never changes the update feed.
+#
+# Production signing is not done here. CI holds no production secrets. Production releases are
+# signed offline, on a machine you control, with scripts/release/offline-sign.mjs. See RELEASE.md.
+# This workflow refuses kind=production, and it never reads a production key.
+name: Release (Windows, draft only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, for example 0.1.3. Must match every manifest."
+        required: true
+        type: string
+      kind:
+        description: "test: unsigned Authenticode allowed, for internal test feeds only. production: needs Authenticode signing, which this workflow does not do yet."
+        required: true
+        type: choice
+        options: [test, production]
+        default: test
+      notes:
+        description: "Release notes, plain text."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.repository.private == true
+    name: Build the installer (no signing secrets)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check inputs
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          KIND: ${{ inputs.kind }}
+        run: |
+          if ($env:VERSION -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw "Version must be plain MAJOR.MINOR.PATCH." }
+          if ($env:KIND -eq "production") { throw "Authenticode signing is not configured in this workflow. Production stays blocked until a code-signing step is added and reviewed." }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, as resolved 2026-12-28
+        with:
+          toolchain: stable
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Check versions match the release
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/check-versions.mjs
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($v -ne $env:VERSION) { throw "tauri.conf.json says $v, not $env:VERSION." }
+      - name: Write the release-only config overlay (temporary, not committed)
+        shell: pwsh
+        env:
+          SECUREVAULT_UPDATE_ENDPOINT: ${{ vars.SECUREVAULT_UPDATE_ENDPOINT }}
+          SECUREVAULT_UPDATER_PUBKEY: ${{ vars.SECUREVAULT_UPDATER_PUBKEY }}
+        run: node scripts/release/make-release-config.mjs "$env:RUNNER_TEMP/release-overlay.json"
+      # Project code, including npm lifecycle scripts, Vite and Cargo build scripts, runs here.
+      # None of it can see the signing key, because that key is not set in this job.
+      - name: Build the unsigned installer
+        run: npx tauri build --bundles nsis --config "$env:RUNNER_TEMP/release-overlay.json"
+      - name: Confirm the installer exists
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $exe = "src-tauri/target/release/bundle/nsis/SecureVault_$($env:VERSION)_x64-setup.exe"
+          if (-not (Test-Path $exe)) { throw "Installer for $($env:VERSION) was not produced." }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: securevault-unsigned-installer
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    name: Sign for the updater with the disposable test key
+    runs-on: windows-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: securevault-unsigned-installer
+          path: src-tauri/target/release/bundle/nsis
+      # Installs only the signing CLI from the lockfile, without lifecycle scripts, so no project
+      # build script runs in this job.
+      - name: Install the Tauri CLI without scripts
+        run: npm ci --ignore-scripts
+      - name: Sign the installer
+        shell: pwsh
+        env:
+          # Disposable TEST key only. It signs packages for the test feed and is never a production key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_TEST_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_TEST_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          $exe = "src-tauri/target/release/bundle/nsis/SecureVault_$($env:VERSION)_x64-setup.exe"
+          # The CLI reads the key and its password from the TAURI_SIGNING_* variables above, so the key is
+          # never part of the command line.
+          npx tauri signer sign --app-version $env:VERSION $exe
+      - name: Verify the signature against the configured public key
+        shell: pwsh
+        env:
+          SECUREVAULT_UPDATER_PUBKEY: ${{ vars.SECUREVAULT_UPDATER_PUBKEY }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          $exe = "src-tauri/target/release/bundle/nsis/SecureVault_$($env:VERSION)_x64-setup.exe"
+          node scripts/release/verify-artifact.mjs --file $exe --sig "$exe.sig" --version $env:VERSION
+      - name: Write latest.json and checksums
+        shell: pwsh
+        env:
+          SECUREVAULT_UPDATE_BASE_URL: ${{ vars.SECUREVAULT_UPDATE_BASE_URL }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          $notes = "$env:RUNNER_TEMP/notes.txt"
+          Set-Content -Path $notes -Value $env:NOTES -Encoding UTF8
+          node scripts/release/make-manifest.mjs --version $env:VERSION --dir src-tauri/target/release/bundle/nsis --out release-out --base-url $env:SECUREVAULT_UPDATE_BASE_URL --notes $notes
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: securevault-${{ inputs.version }}-release-candidate
+          path: release-out/*
+          if-no-files-found: error
+          retention-days: 30
+
+  draft:
+    name: Create a draft test release
+    runs-on: ubuntu-24.04
+    needs: sign
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: securevault-${{ inputs.version }}-release-candidate
+          path: release-out
+      - name: Create a draft release for the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          TARGET: ${{ github.sha }}
+        run: |
+          printf '%s\n\nSHA-256 checksums:\n' "$NOTES" > notes.md
+          cat release-out/SHA256SUMS.txt >> notes.md
+          gh release create "v$VERSION" release-out/* --draft --target "$TARGET" --title "SecureVault $VERSION" --notes-file notes.md

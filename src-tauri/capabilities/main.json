@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Vault and update commands for the local main window. No remote origins and no plugin permissions.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-create-vault",
+    "allow-unlock-vault",
+    "allow-save-vault",
+    "allow-lock-vault",
+    "allow-copy-credential",
+    "allow-session-status",
+    "allow-session-activity",
+    "allow-fetch-website-icon",
+    "allow-updater-check",
+    "allow-updater-download",
+    "allow-updater-install",
+    "allow-updater-discard"
+  ]
+}

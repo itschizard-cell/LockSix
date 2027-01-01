@@ -1,0 +1,15 @@
+# Accepted advisory exceptions for cargo-audit (run from the repository root, against src-tauri/Cargo.lock).
+# Each entry is listed with the reason it is not fixed and what would change that. Nothing here hides a
+# vulnerability in the Windows runtime graph: `cargo tree --target x86_64-pc-windows-gnu -e normal` does not
+# contain glib, gtk, proc-macro-error or chrono.
+[advisories]
+ignore = [
+  # glib 0.18.5, unsound iterator impl. Reached only through gtk 0.18 -> atk/muda -> tauri on Linux.
+  # The fix is in glib 0.20, which needs Tauri's GTK3 stack replaced. Revisit with a Tauri Linux upgrade.
+  "RUSTSEC-2024-0429",
+  # proc-macro-error 1.0.4, unmaintained. Build-time proc macro via glib-macros (Linux GTK graph only).
+  "RUSTSEC-2024-0370",
+  # chrono 0.4.45, unmaintained. Reached through zxcvbn's default features on Linux. No patched release
+  # of chrono is named. Revisit at the next zxcvbn update.
+  "RUSTSEC-2026-0543",
+]
