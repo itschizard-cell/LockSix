@@ -1,10 +1,32 @@
 # LockSix
 
+[![CI](https://github.com/itschizard-cell/LockSix/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/itschizard-cell/LockSix/actions/workflows/ci.yml)
+[![Windows updater test (test only)](https://github.com/itschizard-cell/LockSix/actions/workflows/e2e-windows-update.yml/badge.svg?branch=main)](https://github.com/itschizard-cell/LockSix/actions/workflows/e2e-windows-update.yml)
+
 A local-first Windows desktop password-vault prototype built with Rust, Tauri 2 and TypeScript. Credentials are encrypted locally; there is no cloud account or synchronization service.
 
-Formerly developed under the internal name SecureVault. LockSix is the visible application name; the Windows installation identity, executable filename, vault data paths, local preference keys and format remain unchanged for compatibility. Windows installer and build output may still use the SecureVault name.
+**Source-only development preview, version 0.1.2 (development)** · [MIT license](LICENSE). The default source build does not include a configured production update feed.
 
-**Source-only development preview, version 0.1.2 (development):** encrypted profiles, credential management, local import, protected Windows clipboard, and a manually initiated signed-update workflow. The default source build does not include a configured production update feed.
+## Highlights
+
+- **Local encryption:** Argon2id key derivation and XChaCha20-Poly1305 authenticated encryption.
+- **Credential management:** Independent local vault profiles, search, password generation, editing and Chrome CSV import.
+- **Desktop security controls:** Revision-bound writes, encrypted rolling backups, idle auto-lock, Windows permission checks and expiring clipboard copies.
+- **Signed updater:** Manual update checks, signature and version verification, and a tested application restart after installation.
+
+## Verified Windows test results
+
+On January 1, 2027, the public source snapshot at [`904a17c`](https://github.com/itschizard-cell/LockSix/commit/904a17c29c1412b90886be133891dd75609c9d2a) passed:
+
+| Check | Result |
+| --- | --- |
+| [Continuous integration](https://github.com/itschizard-cell/LockSix/actions/runs/53203204807) | **5/5 jobs passed**, including frontend and Rust tests, dependency gates and NSIS installer lifecycle. |
+| [Windows Rust tests](https://github.com/itschizard-cell/LockSix/actions/runs/53203204807/job/164754851222) | **43 passed**, 0 failed. |
+| [Windows in-app update acceptance test](https://github.com/itschizard-cell/LockSix/actions/runs/53203204798/job/164754851498) | **28 passed**, 0 failed. A signed test upgrade from 0.1.2 to 0.1.3 reopened a synthetic vault and preserved both the encrypted vault and its backup byte-for-byte. |
+
+The update test used a disposable signing key and a local test feed, not production signing or real credentials. These are scoped regression and acceptance tests, not an independent security audit. See [validation evidence and remaining checks](SECURITY-VALIDATION.md).
+
+> **Compatibility:** Formerly developed under the internal name SecureVault. LockSix is the visible application name; the Windows installation identity, executable filename, vault data paths, local preference keys and format remain unchanged for compatibility. Windows installer and build output may still use the SecureVault name.
 
 ## Documentation
 
